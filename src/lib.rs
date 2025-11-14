@@ -61,7 +61,8 @@ fn search_for_chars(
                 return true;
             }
 
-            // Check if the escape character is found
+            // Check if the escape character is found. If so, skip it and move to the
+            // next character.
             if !escape && pattern_char == '\\' {
                 escape = true;
                 *pattern = &pattern[pattern_char.len_utf8()..];
@@ -87,26 +88,24 @@ fn search_for_chars(
         // Mismatch. If we have reached the maximum distance, return false,
         // otherwise restart at the beginning of the pattern with the next character
         // in the string.
+        // TODO(bauerb): This is a naive implementation of substring search, which
+        // could be implemented with a more efficient algorithm, e.g.
+        // Knuth-Morris-Pratt (at the expense of requiring preprocessing).
         if maximum_distance == 0 {
             return false;
         }
 
         // Check if we can advance the string position
         if let Some(ch) = string_start.chars().next() {
-            // Because unlimited distance is represented as -1, decrementing it
-            // keeps it negative and will never reach 0.
-            if maximum_distance >= 0 {
-                maximum_distance -= 1;
-            }
-            // For -1 (unlimited), we don't decrement, keeping it at -1
+            // Because unlimited distance is represented as -1, this will never reach 0
+            // and therefore fail the match above.
+            maximum_distance -= 1;
 
             // Advance string_start by one character, then restart pattern from the start
             string_start = &string_start[ch.len_utf8()..];
             *pattern = pattern_start;
             *string = string_start;
 
-            // Reset escape flag when restarting
-            escape = false;
         } else {
             return false;
         }
@@ -118,20 +117,17 @@ fn search_for_chars(
 ///
 /// The backslash character (\) is an escape character for * and ?.
 /// ? matches 0 or 1 character, while * matches 0 or more characters.
-pub fn match_pattern(string: &str, pattern: &str) -> bool {
-    let mut eval = string;
-    let mut pat = pattern;
-
+pub fn match_pattern(mut string: &str, mut pattern: &str) -> bool {
     loop {
-        let maximum_wildcard_length = eat_wildcards(&mut pat);
+        let maximum_wildcard_length = eat_wildcards(&mut pattern);
 
-        if !search_for_chars(&mut pat, &mut eval, maximum_wildcard_length) {
+        if !search_for_chars(&mut pattern, &mut string, maximum_wildcard_length) {
             return false;
         }
 
-        if pat.is_empty() {
+        if pattern.is_empty() {
             // Pattern is exhausted, check if we're at the end of the string
-            return eval.is_empty();
+            return string.is_empty();
         }
     }
 }
