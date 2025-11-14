@@ -14,18 +14,23 @@ const fn is_wildcard(c: char) -> bool {
 /// of characters matched by the sequence of wildcards, or -1 if the wildcards
 /// match an arbitrary number of characters (which is the case if it contains at
 /// least one *).
-fn eat_wildcards(chars: &[char], pos: &mut usize) -> i32 {
+fn eat_wildcards(pattern: &str, byte_pos: &mut usize) -> i32 {
     let mut num_question_marks = 0;
     let mut has_asterisk = false;
 
-    while *pos < chars.len() {
-        match chars[*pos] {
+    let mut chars = pattern[*byte_pos..].chars();
+    let mut consumed_bytes = 0;
+
+    while let Some(ch) = chars.next() {
+        match ch {
             '?' => num_question_marks += 1,
             '*' => has_asterisk = true,
             _ => break,
         }
-        *pos += 1;
+        consumed_bytes += ch.len_utf8();
     }
+
+    *byte_pos += consumed_bytes;
 
     if has_asterisk {
         -1
@@ -34,64 +39,44 @@ fn eat_wildcards(chars: &[char], pos: &mut usize) -> i32 {
     }
 }
 
-/// Core pattern matching implementation using slices
-fn match_pattern_impl(string: &[char], pattern: &[char]) -> bool {
-    let mut string_pos = 0;
-    let mut pattern_pos = 0;
-
-    loop {
-        let maximum_wildcard_length = eat_wildcards(pattern, &mut pattern_pos);
-
-        if !search_for_chars_impl(
-            pattern,
-            &mut pattern_pos,
-            string,
-            &mut string_pos,
-            maximum_wildcard_length,
-        ) {
-            return false;
-        }
-
-        if pattern_pos >= pattern.len() {
-            // Pattern is exhausted, check if we're at the end of the string
-            return string_pos >= string.len();
-        }
-    }
+/// Helper to get the next character from a string at a given byte position
+fn next_char(s: &str, byte_pos: usize) -> Option<char> {
+    s[byte_pos..].chars().next()
 }
 
-/// Slice-based implementation of search_for_chars
+/// String slice implementation of search_for_chars
 fn search_for_chars_impl(
-    pattern: &[char],
-    pattern_pos: &mut usize,
-    string: &[char],
-    string_pos: &mut usize,
+    pattern: &str,
+    pattern_byte_pos: &mut usize,
+    string: &str,
+    string_byte_pos: &mut usize,
     mut maximum_distance: i32,
 ) -> bool {
-    let pattern_start = *pattern_pos;
-    let mut string_current = *string_pos;
+    let pattern_start = *pattern_byte_pos;
+    let mut string_current = *string_byte_pos;
     let mut escape = false;
 
     loop {
-        if *pattern_pos >= pattern.len() {
+        if *pattern_byte_pos >= pattern.len() {
             // If this is the end of the pattern, only accept the end of the string
             if string_current >= string.len() {
-                *string_pos = string_current;
+                *string_byte_pos = string_current;
                 return true;
             }
             // Fall through to mismatch case below
         } else {
-            let pattern_char = pattern[*pattern_pos];
+            let pattern_char = next_char(pattern, *pattern_byte_pos).unwrap();
 
             // If we have found a wildcard, we're done
             if !escape && is_wildcard(pattern_char) {
-                *string_pos = string_current;
+                *string_byte_pos = string_current;
                 return true;
             }
 
             // Check if the escape character is found
             if !escape && pattern_char == '\\' {
                 escape = true;
-                *pattern_pos += 1;
+                *pattern_byte_pos += pattern_char.len_utf8();
                 continue;
             }
 
@@ -102,10 +87,10 @@ fn search_for_chars_impl(
             }
 
             // Check if the chars match
-            let string_char = string[string_current];
+            let string_char = next_char(string, string_current).unwrap();
             if pattern_char == string_char {
-                *pattern_pos += 1;
-                string_current += 1;
+                *pattern_byte_pos += pattern_char.len_utf8();
+                string_current += string_char.len_utf8();
                 continue;
             }
         }
@@ -118,24 +103,24 @@ fn search_for_chars_impl(
         }
 
         // Check if we can advance the string position
-        if *string_pos + 1 > string.len() {
+        if let Some(ch) = next_char(string, *string_byte_pos) {
+            // Because unlimited distance is represented as -1, decrementing it
+            // keeps it negative and will never reach 0.
+            if maximum_distance >= 0 {
+                maximum_distance -= 1;
+            }
+            // For -1 (unlimited), we don't decrement, keeping it at -1
+
+            // Restart pattern from the start, advance string by one character
+            *string_byte_pos += ch.len_utf8();
+            *pattern_byte_pos = pattern_start;
+            string_current = *string_byte_pos;
+
+            // Reset escape flag when restarting
+            escape = false;
+        } else {
             return false;
         }
-
-        // Because unlimited distance is represented as -1, decrementing it
-        // keeps it negative and will never reach 0.
-        if maximum_distance >= 0 {
-            maximum_distance -= 1;
-        }
-        // For -1 (unlimited), we don't decrement, keeping it at -1
-
-        // Restart pattern from the start, advance string by one
-        *string_pos += 1;
-        *pattern_pos = pattern_start;
-        string_current = *string_pos;
-
-        // Reset escape flag when restarting
-        escape = false;
     }
 }
 
@@ -145,11 +130,27 @@ fn search_for_chars_impl(
 /// The backslash character (\) is an escape character for * and ?.
 /// ? matches 0 or 1 character, while * matches 0 or more characters.
 pub fn match_pattern(string: &str, pattern: &str) -> bool {
-    // Convert strings to char arrays to handle UTF-8 properly
-    let string_chars: Vec<char> = string.chars().collect();
-    let pattern_chars: Vec<char> = pattern.chars().collect();
+    let mut string_byte_pos = 0;
+    let mut pattern_byte_pos = 0;
 
-    match_pattern_impl(&string_chars, &pattern_chars)
+    loop {
+        let maximum_wildcard_length = eat_wildcards(pattern, &mut pattern_byte_pos);
+
+        if !search_for_chars_impl(
+            pattern,
+            &mut pattern_byte_pos,
+            string,
+            &mut string_byte_pos,
+            maximum_wildcard_length,
+        ) {
+            return false;
+        }
+
+        if pattern_byte_pos >= pattern.len() {
+            // Pattern is exhausted, check if we're at the end of the string
+            return string_byte_pos >= string.len();
+        }
+    }
 }
 
 #[cfg(test)]
